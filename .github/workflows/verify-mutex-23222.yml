@@ -33,3 +33,22 @@ jobs:
             grep -F -- "--- PASS: $name/$method (" "$RUNNER_TEMP/mutex.log"
           done
           git diff --check
+      - name: Check both subtests catch the unguarded delete in PR 23226
+        shell: bash
+        run: |
+          set -euo pipefail
+          file=client/v3/concurrency/mutex.go
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/etcd-io/etcd/e7616b6b02fa33f3607139b7dfa6233c954e3672/$file -o "$RUNNER_TEMP/mutex.go"
+          test "$(git hash-object "$RUNNER_TEMP/mutex.go")" = fe0cf936bdc929b6f8e6957f0103d0220d115c5d
+          cp "$RUNNER_TEMP/mutex.go" "$file"
+          name=TestMutexTryAcquireResponseLostExistingSameSessionKey
+          for method in Lock TryLock; do
+            log="$RUNNER_TEMP/$method.log"
+            status=0
+            go test -count=1 -v -timeout=5m -run "^${name}$/^${method}$" ./tests/integration/clientv3/concurrency >"$log" 2>&1 || status=$?
+            cat "$log"
+            test "$status" = 1
+            grep -F -- "--- FAIL: $name/$method (" "$log"
+            grep -F 'mutex_try_acquire_test.go:112' "$log"
+            grep -F 'but has 0' "$log"
+          done
