@@ -1,0 +1,35 @@
+name: Verify etcd mutex response loss
+on:
+  push:
+    branches: [verify/mutex-existing-key-23222]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  integration:
+    if: github.repository == 'cloris-lin/etcd'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - name: Check formatting and run both acquire paths
+        shell: bash
+        run: |
+          set -euo pipefail
+          go version
+          file=tests/integration/clientv3/concurrency/mutex_try_acquire_test.go
+          test "$(git hash-object "$file")" = 82de63d57f6df82d527e4e440bbc1b0524a4fa9c
+          gofmt -d "$file"
+          test -z "$(gofmt -l "$file")"
+          name=TestMutexTryAcquireResponseLostExistingSameSessionKey
+          go test -count=1 -v -timeout=5m -run "^${name}$" ./tests/integration/clientv3/concurrency | tee "$RUNNER_TEMP/mutex.log"
+          for method in Lock TryLock; do
+            grep -F -- "--- PASS: $name/$method (" "$RUNNER_TEMP/mutex.log"
+          done
+          git diff --check
