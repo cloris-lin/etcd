@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   test:
-    name: mutex TryLock retry test (main mutex.go)
+    name: mutex TryLock retry test (edfe6ca mutex.go)
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
@@ -18,8 +18,10 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: tests/go.mod
-      - name: Show mutex.go version
-        run: git log -1 --oneline -- client/v3/concurrency/mutex.go
+      - name: Replace mutex.go with edfe6ca version
+        run: |
+          curl -fsSL https://raw.githubusercontent.com/etcd-io/etcd/edfe6cac10af1c53baa9fb1a3594e05ab01742a5/client/v3/concurrency/mutex.go -o client/v3/concurrency/mutex.go
+          git diff --stat
       - name: Run TestMutexTryLockRetryRemovesStaleKey
         working-directory: tests
         run: go test ./integration/clientv3/concurrency -run 'TestMutexTryLockRetryRemovesStaleKey' -count=1 -v
