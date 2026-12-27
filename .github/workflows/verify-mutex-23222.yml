@@ -54,6 +54,11 @@ jobs:
               test "$(grep -cF 'owner key removed and other session acquired before Unlock' "$log")" = 6
               test "$(grep -cF 'remaining_keys=0 other.TryLock=<nil>' "$log")" = 6
               result=FAIL
+            elif [ "$ver" = edfe6ca ]; then
+              test "$status" = 1
+              test "$(grep -cF 'remaining_keys=1 other.TryLock=mutex: Locked by another session' "$log")" = 6
+              test "$(grep -cF 'mutex: lock has already been released' "$log")" = 6
+              result=FAIL
             else
               test "$status" = 0
               result=PASS
