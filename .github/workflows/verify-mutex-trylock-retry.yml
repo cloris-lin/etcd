@@ -1,0 +1,25 @@
+name: Verify mutex TryLock retry
+
+on:
+  push:
+    branches: [verify/mutex-trylock-retry-23226]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    name: mutex TryLock retry test (main mutex.go)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: tests/go.mod
+      - name: Show mutex.go version
+        run: git log -1 --oneline -- client/v3/concurrency/mutex.go
+      - name: Run TestMutexTryLockRetryRemovesStaleKey
+        working-directory: tests
+        run: go test ./integration/clientv3/concurrency -run 'TestMutexTryLockRetryRemovesStaleKey' -count=1 -v
