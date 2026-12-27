@@ -32,8 +32,6 @@ import (
 	"go.etcd.io/etcd/tests/v3/framework/integration"
 )
 
-// The first acquire creates a waiter but its response is lost. The connection
-// is still down for the immediate cleanup, then recovers before TryLock.
 func TestMutexRetryAfterLostAcquire(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
@@ -151,7 +149,8 @@ func TestMutexRetryAfterLostAcquire(t *testing.T) {
 			waiterSession = nil
 			require.NoError(t, other.TryLock(ctx))
 			require.NoError(t, other.Unlock(ctx))
-			t.Fatal("retry retained the original queued key; third session got ErrLocked after owner unlock, then acquired after waiter lease revocation")
+			t.Log("third session got ErrLocked after owner unlock, then acquired after waiter lease revocation")
+			t.Fatal("the retry left the first attempt's key behind")
 		})
 	}
 }
