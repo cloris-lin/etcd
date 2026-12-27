@@ -1,0 +1,67 @@
+name: Compare mutex retries on main and 23226 edfe6ca
+on:
+  push:
+    branches: [verify/mutex-retry-23222-edfe6ca]
+permissions:
+  contents: read
+jobs:
+  integration:
+    if: github.repository == 'cloris-lin/etcd'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - name: Verify the main baseline and existing session test
+        shell: bash
+        run: |
+          set -euo pipefail
+          go version
+          file=client/v3/concurrency/mutex.go
+          test "$(git hash-object "$file")" = 6898bbcec4144383b6370a229f266c6385ac4d22
+          test "$(git hash-object tests/integration/clientv3/concurrency/mutex_try_acquire_test.go)" = 82de63d57f6df82d527e4e440bbc1b0524a4fa9c
+          gofmt -d tests/integration/clientv3/concurrency/mutex_retry_after_lost_acquire_test.go
+          test -z "$(gofmt -l tests/integration/clientv3/concurrency/mutex_retry_after_lost_acquire_test.go)"
+          git diff --check
+          echo "Baseline main f85a0b355cd1fc7a80dd6bc58e0ecde7e41262c1 with tests at 9e67ce7e310a08df7450302d57a33db0e0d88a37 and retry diagnostic"
+          go test -count=3 -v -timeout=5m -run '^TestMutex(TryAcquireResponseLostExistingSameSessionKey|RetryAfterLostAcquire)$' ./tests/integration/clientv3/concurrency | tee "$RUNNER_TEMP/main.log"
+          for test in TestMutexTryAcquireResponseLostExistingSameSessionKey TestMutexRetryAfterLostAcquire; do
+            for method in Lock TryLock; do
+              test "$(grep -cF -- "--- PASS: $test/$method (" "$RUNNER_TEMP/main.log")" = 3
+            done
+          done
+      - name: Recheck both existing session subtests with 23226 mutex.go
+        shell: bash
+        run: |
+          set -euo pipefail
+          file=client/v3/concurrency/mutex.go
+          curl -fsSL --retry 3 https://raw.githubusercontent.com/etcd-io/etcd/edfe6cac10af1c53baa9fb1a3594e05ab01742a5/$file -o "$RUNNER_TEMP/mutex.go"
+          test "$(git hash-object "$RUNNER_TEMP/mutex.go")" = de6d96b73ceb71a0b45fb5e7fd93fbc22c40b1b6
+          cp "$RUNNER_TEMP/mutex.go" "$file"
+          name=TestMutexTryAcquireResponseLostExistingSameSessionKey
+          go test -count=3 -v -timeout=5m -run "^$name$" ./tests/integration/clientv3/concurrency | tee "$RUNNER_TEMP/owner.log"
+          for method in Lock TryLock; do
+            test "$(grep -cF -- "--- PASS: $name/$method (" "$RUNNER_TEMP/owner.log")" = 3
+          done
+      - name: Confirm expected failure only for the queued retry on edfe6ca
+        shell: bash
+        run: |
+          set -euo pipefail
+          name=TestMutexRetryAfterLostAcquire
+          log="$RUNNER_TEMP/retry.log"
+          status=0
+          go test -count=3 -v -timeout=5m -run "^$name$" ./tests/integration/clientv3/concurrency >"$log" 2>&1 || status=$?
+          cat "$log"
+          test "$status" = 1
+          for method in Lock TryLock; do
+            test "$(grep -cF -- "--- FAIL: $name/$method (" "$log")" = 3
+          done
+          test "$(grep -cF 'first=DeadlineExceeded created=true acquires=1 failed_cleanup_txns=1' "$log")" = 6
+          test "$(grep -cF 'retry=ErrLocked acquires=2 reused=true guarded_deletes=2 compare_failed=true remaining_keys=1' "$log")" = 6
+          test "$(grep -cF 'retry retained the original queued key; third session got ErrLocked after owner unlock, then acquired after waiter lease revocation' "$log")" = 6
+          echo "Confirmed 6/6 queued retries retained the original key with edfe6ca."
