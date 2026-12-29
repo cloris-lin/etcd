@@ -1,0 +1,67 @@
+name: Verify three mutex regressions on c08d883
+on:
+  push:
+    branches: ['verify/mutex-23226-c08d883']
+permissions:
+  contents: read
+jobs:
+  regressions:
+    if: github.repository == 'cloris-lin/etcd'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    env:
+      TEST_REV: c08d88361f546db2a4a07c1c088502d0d138e053
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          repository: etcd-io/etcd
+          ref: c08d88361f546db2a4a07c1c088502d0d138e053
+          persist-credentials: false
+      - name: Confirm the exact upstream PR revision
+        run: |
+          set -euo pipefail
+          git log -1 --format='Testing %H %s'
+          test "$(git rev-parse HEAD)" = "$TEST_REV"
+          git diff --exit-code HEAD
+          git ls-files -s tests/integration/clientv3/concurrency/mutex*test.go
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.27.5'
+          cache: false
+      - name: Run three integration tests three times under the race detector
+        shell: bash
+        run: |
+          set -euo pipefail
+          go version
+          go env GOOS GOARCH CGO_ENABLED GOWORK
+          test "$(git rev-parse HEAD)" = "$TEST_REV"
+          go test -tags=integration -race -count=3 -timeout=5m -json \
+            -run '^(TestMutexTryAcquireResponseLostExistingSameSessionKey|TestMutexRetryAfterLostAcquire|TestMutexReacquireOnOwnerAfterLostReply)$' \
+            ./tests/integration/clientv3/concurrency > "$RUNNER_TEMP/tests.json" || {
+              tail -100 "$RUNNER_TEMP/tests.json"
+              exit 1
+          }
+          python3 - "$RUNNER_TEMP/tests.json" <<'PY'
+          import collections, json, sys
+          roots = ["TestMutexTryAcquireResponseLostExistingSameSessionKey","TestMutexRetryAfterLostAcquire","TestMutexReacquireOnOwnerAfterLostReply"]
+          expected = collections.Counter({t + ext: 3 for t in roots for ext in ("", "/Lock", "/TryLock")})
+          seen = collections.Counter()
+          package_pass = False
+          with open(sys.argv[1]) as f:
+              for line in f:
+                  event = json.loads(line)
+                  action = event["Action"]
+                  if action in ("fail", "skip", "build-fail"):
+                      raise RuntimeError(event)
+                  if action == "pass":
+                      if "Test" in event:
+                          seen[event["Test"]] += 1
+                      else:
+                          package_pass = True
+          for name in sorted(expected):
+              print("PASS_COUNT", name, seen[name])
+          if seen != expected or not package_pass:
+              raise RuntimeError((seen, expected, package_pass))
+          print("VERIFIED: 3 tests x 3 runs; 18/18 Lock and TryLock subtest executions passed, no skips.")
+          PY
+          git diff --exit-code HEAD
